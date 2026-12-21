@@ -2,9 +2,11 @@
 
 Interactive, zero-install browser interface and reproducible benchmarks for **Physics-Informed Pole-Warped Macromodeling (PWM)** of wideband dual-layer PIN-diode Energy Selective Surfaces (ESSs).
 
-## Live Demo (GitHub Pages)
+## Live Demo
 
-Open `index.html` locally in any modern browser, or enable **GitHub Pages** (`Settings -> Pages -> Deploy from branch: main / root`) to launch it directly online.
+**[Open ESS Parametric Design Studio →](https://amiraltogo.github.io/ESS-Parametric-Studio/)**
+
+No installation required — runs directly in your browser (or download the repository and open `index.html` locally).
 
 - Switch between **EN / TR** at the top right.
 - Adjust all 7 geometric parameters `[a, b, s, r, w, D, h]` with live 4-view geometry and 0–5 GHz `S11`/`S21` prediction (`< 1 ms`).
