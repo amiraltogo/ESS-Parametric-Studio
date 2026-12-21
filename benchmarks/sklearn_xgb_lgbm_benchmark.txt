@@ -1,0 +1,28 @@
+=== GERCEK SKLEARN / XGBOOST / LIGHTGBM BENCHMARK (IN-DOMAIN: Designs A-D, n=4) ===
+Ensemble (Mat+GBDT+ET)       | fc= 31.2 | BW= 57.5 | pbS21=0.10 | pbS11=2.54 | pbSE=1.19 | Sad=0.62
+Proposed PWM (L1+2+3)        | fc= 33.5 | BW= 55.0 | pbS21=0.10 | pbS11=2.99 | pbSE=1.19 | Sad=0.62
+ExtraTrees (sklearn)         | fc= 37.7 | BW= 46.3 | pbS21=0.10 | pbS11=3.02 | pbSE=1.19 | Sad=0.62
+RBF SVR (sklearn)            | fc= 38.5 | BW= 35.0 | pbS21=0.11 | pbS11=2.82 | pbSE=1.19 | Sad=0.62
+Ridge (alpha=1.0)            | fc= 39.2 | BW= 31.2 | pbS21=0.11 | pbS11=2.91 | pbSE=1.19 | Sad=0.62
+GPR (Matern-5/2 + White)     | fc= 42.5 | BW= 35.0 | pbS21=0.17 | pbS11=3.34 | pbSE=1.19 | Sad=0.62
+ElasticNet (sklearn)         | fc= 44.5 | BW= 30.0 | pbS21=0.12 | pbS11=3.15 | pbSE=1.19 | Sad=0.62
+GPR (RBF + White)            | fc= 56.2 | BW= 35.0 | pbS21=0.19 | pbS11=3.63 | pbSE=1.19 | Sad=0.62
+RandomForest (sklearn)       | fc= 56.7 | BW= 51.3 | pbS21=0.12 | pbS11=3.64 | pbSE=1.19 | Sad=0.62
+LightGBM (4.7.0)             | fc= 66.2 | BW= 75.0 | pbS21=0.12 | pbS11=3.70 | pbSE=1.19 | Sad=0.62
+XGBoost (3.4.1)              | fc= 82.8 | BW= 56.2 | pbS21=0.17 | pbS11=4.15 | pbSE=1.19 | Sad=0.62
+Linear SVR (sklearn)         | fc= 83.5 | BW= 52.5 | pbS21=0.16 | pbS11=4.42 | pbSE=1.19 | Sad=0.62
+MLPRegressor (sklearn)       | fc= 84.3 | BW=141.2 | pbS21=0.21 | pbS11=5.25 | pbSE=1.19 | Sad=0.62
+GradientBoosting (sklearn)   | fc= 87.2 | BW=122.5 | pbS21=0.18 | pbS11=4.15 | pbSE=1.19 | Sad=0.62
+Cubic SVR (deg=3)            | fc= 88.5 | BW=115.0 | pbS21=0.14 | pbS11=4.29 | pbSE=1.19 | Sad=0.62
+Quadratic SVR (deg=2)        | fc=128.2 | BW=108.8 | pbS21=0.25 | pbS11=5.64 | pbSE=1.19 | Sad=0.62
+
+=== GERCEK LOAO-CV (11 ANCHORS, HER KATLAMADA YENIDEN FIT) ===
+LightGBM (4.7.0)             | LOAO fc= 35.3 MHz | BW= 63.6 MHz | pbS11=3.22 dB
+XGBoost (3.4.1)              | LOAO fc= 37.5 MHz | BW= 57.3 MHz | pbS11=3.48 dB
+GPR (Matern-5/2 + White)     | LOAO fc= 43.5 MHz | BW= 45.9 MHz | pbS11=4.22 dB
+GradientBoosting (sklearn)   | LOAO fc= 43.9 MHz | BW= 91.4 MHz | pbS11=3.87 dB
+ExtraTrees (sklearn)         | LOAO fc= 46.5 MHz | BW= 64.5 MHz | pbS11=4.06 dB
+RBF SVR (sklearn)            | LOAO fc= 48.5 MHz | BW= 62.7 MHz | pbS11=4.34 dB
+RandomForest (sklearn)       | LOAO fc= 50.2 MHz | BW= 68.2 MHz | pbS11=4.11 dB
+Cubic SVR (deg=3)            | LOAO fc=164.2 MHz | BW= 61.4 MHz | pbS11=4.21 dB
+MLPRegressor (sklearn)       | LOAO fc=180.1 MHz | BW=108.6 MHz | pbS11=7.01 dB

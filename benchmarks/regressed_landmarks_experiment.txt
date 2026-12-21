@@ -1,0 +1,31 @@
+
+=== 5-LANDMARK REGRESYON + FIZIKSEL BUKUM (IN-DOMAIN: Designs A-D, n=4) ===
+Direct Cubic-SVR + Warp (5-lm)   | fc= 171.0 MHz | BW= 127.5 MHz | pbS21=0.80 dB | pbS11= 5.92 dB | Sad= 3.02 dB
+Direct RF + Warp (5-lm)          | fc= 135.5 MHz | BW=  63.7 MHz | pbS21=0.32 dB | pbS11= 5.81 dB | Sad= 3.02 dB
+Direct RBF-SVR + Warp (5-lm)     | fc=  97.5 MHz | BW=  50.0 MHz | pbS21=0.21 dB | pbS11= 5.84 dB | Sad= 3.02 dB
+Direct GPR + Warp (5-lm)         | fc= 202.0 MHz | BW=  77.5 MHz | pbS21=0.64 dB | pbS11= 6.93 dB | Sad= 3.02 dB
+Hybrid OAT+RBF-Res (5-lm)        | fc=  44.5 MHz | BW=  32.5 MHz | pbS21=0.15 dB | pbS11= 4.39 dB | Sad= 3.02 dB
+Hybrid OAT+GPR-Res (5-lm)        | fc=  49.2 MHz | BW=  28.7 MHz | pbS21=0.15 dB | pbS11= 4.49 dB | Sad= 3.02 dB
+OAT Only (no ML, 5-lm)           | fc= 151.0 MHz | BW= 102.5 MHz | pbS21=0.24 dB | pbS11= 6.63 dB | Sad= 3.02 dB
+
+=== 7-LANDMARK REGRESYON + FIZIKSEL BUKUM (IN-DOMAIN: Designs A-D, n=4) ===
+Direct Cubic-SVR + Warp (7-lm)   | fc= 172.5 MHz | BW= 130.0 MHz | pbS21=1.25 dB | pbS11= 6.24 dB | Sad= 3.02 dB
+Direct RF + Warp (7-lm)          | fc= 137.0 MHz | BW=  36.2 MHz | pbS21=0.36 dB | pbS11= 6.23 dB | Sad= 3.02 dB
+Direct RBF-SVR + Warp (7-lm)     | fc=  97.7 MHz | BW=  48.7 MHz | pbS21=0.22 dB | pbS11= 5.90 dB | Sad= 3.02 dB
+Direct GPR + Warp (7-lm)         | fc= 200.0 MHz | BW=  77.5 MHz | pbS21=0.66 dB | pbS11= 7.03 dB | Sad= 3.02 dB
+Hybrid OAT+RBF-Res (7-lm)        | fc=  45.7 MHz | BW=  32.5 MHz | pbS21=0.16 dB | pbS11= 4.44 dB | Sad= 3.02 dB
+Hybrid OAT+GPR-Res (7-lm)        | fc=  49.7 MHz | BW=  30.0 MHz | pbS21=0.17 dB | pbS11= 4.53 dB | Sad= 3.02 dB
+OAT Only (no ML, 7-lm)           | fc= 151.0 MHz | BW= 102.5 MHz | pbS21=0.24 dB | pbS11= 6.63 dB | Sad= 3.02 dB
+
+=== 7-LANDMARK REGRESYON + FIZIKSEL BUKUM (GENEL + OOD: Designs A-F, n=6) ===
+Direct Cubic-SVR + Warp (7-lm)   | fc= 945.8 MHz | BW= 328.3 MHz | pbS21=8.08 dB | pbS11= 9.72 dB | Sad= 4.35 dB
+Direct RF + Warp (7-lm)          | fc= 589.3 MHz | BW= 253.3 MHz | pbS21=3.80 dB | pbS11= 9.41 dB | Sad= 3.47 dB
+Direct RBF-SVR + Warp (7-lm)     | fc= 803.2 MHz | BW= 298.3 MHz | pbS21=6.55 dB | pbS11= 9.00 dB | Sad= 3.98 dB
+Direct GPR + Warp (7-lm)         | fc= 545.3 MHz | BW= 267.5 MHz | pbS21=4.16 dB | pbS11= 9.91 dB | Sad= 3.47 dB
+Hybrid OAT+RBF-Res (7-lm)        | fc= 422.7 MHz | BW= 274.2 MHz | pbS21=1.71 dB | pbS11= 6.79 dB | Sad= 3.47 dB
+Hybrid OAT+GPR-Res (7-lm)        | fc= 345.3 MHz | BW= 215.8 MHz | pbS21=0.91 dB | pbS11= 6.97 dB | Sad= 3.47 dB
+OAT Only (no ML, 7-lm)           | fc= 496.8 MHz | BW= 324.2 MHz | pbS21=1.79 dB | pbS11= 8.30 dB | Sad= 3.47 dB
+
+=== REFERANS: PROPOSED PWM (LAYERS 1+2+3) ===
+Proposed PWM (In-Domain, n=4)    | fc=  33.5 MHz | BW=  55.0 MHz | pbS21=0.10 dB | pbS11= 2.99 dB | Sad= 0.62 dB
+Proposed PWM (All + OOD, n=6)    | fc=  39.2 MHz | BW=  95.0 MHz | pbS21=0.13 dB | pbS11= 3.62 dB | Sad= 1.04 dB

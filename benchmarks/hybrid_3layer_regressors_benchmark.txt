@@ -1,0 +1,23 @@
+
+=== IN-DOMAIN BLIND TESTS (Designs A-D, n=4) — SIRALANMIS (fc MAE) ===
+Proposed PWM (L1+2+3)      | fc= 33.5 | BW= 55.0 | pbS21=0.10 | pbS11=2.99 | pbSE=1.19 | Sad=0.62
+H3L: PyTorch MLP (32-32-5) | fc= 42.3 | BW= 30.0 | pbS21=0.12 | pbS11=3.59 | pbSE=1.19 | Sad=0.62
+H3L: GPR (Matern-5/2, MLL) | fc= 46.5 | BW= 33.7 | pbS21=0.16 | pbS11=3.38 | pbSE=1.19 | Sad=0.62
+H3L: Ensemble (RBF+Mat+Rdg) | fc= 47.2 | BW= 27.5 | pbS21=0.12 | pbS11=3.47 | pbSE=1.19 | Sad=0.62
+H3L: Cubic-SVR/KRR (deg=3) | fc= 53.5 | BW= 36.2 | pbS21=0.18 | pbS11=3.40 | pbSE=1.19 | Sad=0.62
+H3L: RBF-SVR/KRR           | fc= 54.2 | BW= 33.7 | pbS21=0.20 | pbS11=3.44 | pbSE=1.19 | Sad=0.62
+H3L: GPR (RBF, MLL)        | fc= 55.0 | BW= 35.0 | pbS21=0.19 | pbS11=3.53 | pbSE=1.19 | Sad=0.62
+H3L: Laplace-KRR (L1-exp)  | fc= 55.5 | BW= 41.3 | pbS21=0.12 | pbS11=3.51 | pbSE=1.19 | Sad=0.62
+H3L: Random Forest (120)   | fc= 63.0 | BW= 56.3 | pbS21=0.13 | pbS11=3.84 | pbSE=1.19 | Sad=0.62
+H3L: XGBoost-style GBDT    | fc= 64.5 | BW= 73.7 | pbS21=0.12 | pbS11=3.41 | pbSE=1.19 | Sad=0.62
+H3L: Quad-SVR/KRR (deg=2)  | fc= 74.3 | BW= 31.2 | pbS21=0.25 | pbS11=3.78 | pbSE=1.19 | Sad=0.62
+H3L: Ridge (Linear)        | fc= 79.0 | BW= 56.3 | pbS21=0.15 | pbS11=4.35 | pbSE=1.19 | Sad=0.62
+
+=== LOAO-CV (11 ANCHORS, HER KATLAMADA YENIDEN FIT) ===
+H3L: Ridge (Linear)        | LOAO fc= 58.5 MHz | BW= 70.0 MHz | pbS11=4.53 dB
+H3L: Quad-SVR/KRR          | LOAO fc= 60.2 MHz | BW= 43.2 MHz | pbS11=4.78 dB
+H3L: Cubic-SVR/KRR         | LOAO fc= 51.2 MHz | BW= 46.8 MHz | pbS11=4.61 dB
+H3L: RBF-SVR/KRR           | LOAO fc= 42.5 MHz | BW= 49.1 MHz | pbS11=4.28 dB
+H3L: Laplace-KRR           | LOAO fc= 43.0 MHz | BW= 63.2 MHz | pbS11=4.07 dB
+H3L: GPR (Matern-5/2)      | LOAO fc= 40.3 MHz | BW= 50.0 MHz | pbS11=3.97 dB
+H3L: XGBoost-style GBDT    | LOAO fc= 36.7 MHz | BW= 65.0 MHz | pbS11=3.43 dB
