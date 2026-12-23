@@ -972,11 +972,164 @@ class ESSGenerativeMLEngine:
             "S21_ON": s21_on,
         }, combined_lm
 
-    def predict_full_spectrum(self, params: Dict[str, float]) -> Dict[str, Any]:
+    def _load_layer3_ensemble(self) -> Optional[Dict[str, Any]]:
+        """Loads the exported Layer 3 ML Ensemble (GPR Matérn-5/2 + GBDT + ExtraTrees)."""
+        if getattr(self, "_l3_ens_loaded", False):
+            return getattr(self, "_l3_ens_model", None)
+        self._l3_ens_loaded = True
+        self._l3_ens_model = None
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        candidates = [
+            os.path.join(base_dir, "models", "l3_ensemble.json"),
+            os.path.join(base_dir, "..", "data", "models", "l3_ensemble.json"),
+            os.path.join(os.getcwd(), "SourceCode", "models", "l3_ensemble.json"),
+            os.path.join(os.getcwd(), "data", "models", "l3_ensemble.json"),
+        ]
+        for p in candidates:
+            if os.path.isfile(p):
+                try:
+                    with open(p, "r", encoding="utf-8") as fp:
+                        self._l3_ens_model = json.load(fp)
+                    break
+                except Exception:
+                    pass
+        return self._l3_ens_model
+
+    @staticmethod
+    def _eval_exported_tree(tr, x):
+        feat, thr, left, right, val = tr
+        node = 0
+        while feat[node] != -2:
+            node = left[node] if x[feat[node]] <= thr[node] else right[node]
+        return val[node]
+
+    def _predict_layer3_ensemble_residual(self, clean_params: Dict[str, float]) -> Optional[np.ndarray]:
+        """Predicts the 5-landmark frequency residual (GHz) via Layer 3 Ensemble (Matérn-5/2 GPR + GBDT + ET)."""
+        mdl = self._load_layer3_ensemble()
+        if mdl is None:
+            return None
+        d_cut = clean_params["r"] - 0.5 * clean_params["D"]
+        r_eff = float(np.clip(clean_params["r"] - 0.5 * (clean_params["D"] - 12.0), 6.20, 8.30))
+        p_eff = dict(clean_params)
+        p_eff["r"] = r_eff
+        mins = mdl["mins"]
+        maxs = mdl["maxs"]
+        keys = mdl["param_keys"]
+        x = [(float(p_eff[k]) - mins[i]) / (maxs[i] - mins[i]) for i, k in enumerate(keys)]
+        xsc = [(x[i] - mdl["scaler_mean"][i]) / mdl["scaler_scale"][i] for i in range(7)]
+
+        X_sc = mdl["X_sc"]
+        p_gpr = []
+        s5 = math.sqrt(5.0)
+        for g in mdl["gpr"]:
+            ls = g["ls"]
+            c_val = g["c"]
+            alpha = g["alpha"]
+            s_acc = 0.0
+            for r_i, row in enumerate(X_sc):
+                d = math.sqrt(sum((row[k] - xsc[k]) ** 2 for k in range(7)))
+                t = s5 * d / ls
+                s_acc += c_val * (1.0 + t + (t * t) / 3.0) * math.exp(-t) * alpha[r_i]
+            p_gpr.append(g["y_mean"] + g["y_std"] * s_acc)
+
+        p_gbdt = [
+            g["init"] + g["lr"] * sum(self._eval_exported_tree(tr, x) for tr in g["trees"])
+            for g in mdl["gbdt"]
+        ]
+
+        et_trees = mdl["et"]
+        p_et = [0.0] * 5
+        for tr in et_trees:
+            v = self._eval_exported_tree(tr, x)
+            for j in range(5):
+                p_et[j] += v[j]
+        n_et = float(len(et_trees))
+        p_et = [v / n_et for v in p_et]
+
+        return np.array([(p_gpr[j] + p_gbdt[j] + p_et[j]) / 3.0 for j in range(5)], dtype=float)
+
+    def _predict_l3_ensemble_spectrum(self, clean_params: Dict[str, float]):
+        """Builds full 0-5 GHz spectra using L1 (pole warp) + L2 (EM physics) + L3 (ML 5-landmark Ensemble)."""
+        d_cut = clean_params["r"] - 0.5 * clean_params["D"]
+        r_eff = float(np.clip(clean_params["r"] - 0.5 * (clean_params["D"] - 12.0), 6.20, 8.30))
+        gamma_r = 1.0 if r_eff >= 6.2001 else float(np.clip(d_cut / 0.20, 0.0, 1.0))
+        p_eff = dict(clean_params)
+        p_eff["r"] = r_eff
+        act = [k for k in PARAM_KEYS if abs(p_eff[k] - BASELINE_DICT[k]) > 1e-4]
+        if not act:
+            return {t: self.baseline_spectra[t].copy() for t in ["S11_OFF", "S21_OFF", "S11_ON", "S21_ON"]}, dict(self.baseline_landmarks)
+
+        delta_lm = self._predict_layer3_ensemble_residual(clean_params)
+        if delta_lm is None:
+            return self._predict_additive_physics_only(clean_params)
+
+        lm_keys = ["f_l3", "f_l1", "f_mid", "f_h1", "f_h3"]
+        axes = {k: self._interpolate_1d_axis(k, p_eff[k]) for k in act}
+        gammas = {k: (gamma_r if k == "r" else 1.0) for k in act}
+        b_arr = np.array([self.baseline_landmarks[k] for k in lm_keys], dtype=float)
+        al = 0.94 if len(act) > 1 else 1.0
+        delta_oat = np.zeros(5)
+        for k in act:
+            lm_k = np.array([axes[k][1][lk] for lk in lm_keys], dtype=float)
+            delta_oat += gammas[k] * (lm_k - b_arr)
+        v = b_arr + al * delta_oat + delta_lm
+        v[0] = float(np.clip(v[0], 0.35, 4.65))
+        for i in range(1, 5):
+            v[i] = max(v[i], v[i - 1] + 0.04)
+        if v[4] > 4.96:
+            v[4] = 4.96
+            for i in range(3, -1, -1):
+                v[i] = min(v[i], v[i + 1] - 0.04)
+        v[2] = 0.5 * (v[1] + v[3])
+        comb = {k: float(v[i]) for i, k in enumerate(lm_keys)}
+
+        f = self.freqs
+        bw_s11 = self._warp_spectrum(f, self.baseline_spectra["S11_OFF"], self.baseline_landmarks, comb)
+        bw_s21 = self._warp_spectrum(f, self.baseline_spectra["S21_OFF"], self.baseline_landmarks, comb)
+        ds11 = sum(gammas[k] * (self._warp_spectrum(f, axes[k][0]["S11_OFF"], axes[k][1], comb) - bw_s11) for k in act)
+        ds21 = sum(gammas[k] * (self._warp_spectrum(f, axes[k][0]["S21_OFF"], axes[k][1], comb) - bw_s21) for k in act)
+
+        beta = np.clip((bw_s21 + 3.0) / 2.2, 0.0, 1.0)
+        sigma_on = 1.0 / np.sqrt(len(act))
+        s11 = np.clip(bw_s11 + 0.85 * ds11, -42.0, -0.01)
+        s21 = np.clip(bw_s21 + (0.90 * beta + sigma_on * (1.0 - beta)) * ds21, -102.0, -0.05)
+
+        _, _, _, _, s_phys = self._predict_true_pole_saddle(clean_params)
+        f_l1, f_h1 = comb["f_l1"], comb["f_h1"]
+        fc_c = 0.5 * (f_l1 + f_h1)
+        bw_poles = max(0.05, f_h1 - f_l1)
+        btw = (f >= f_l1) & (f <= f_h1)
+        if np.any(btw):
+            s_cur = float(np.max(s11[btw]))
+            if s_phys > s_cur + 0.15:
+                sig_sad = max(0.12, 0.28 * bw_poles)
+                s11 = np.clip(s11 + (s_phys - s_cur) * np.exp(-0.5 * ((f - fc_c) / sig_sad) ** 2), -42.0, -0.01)
+
+        mask_pb = s11 < -1.5
+        s21_phys = 10.0 * np.log10(np.maximum(1.0 - 10.0 ** (s11 / 10.0), 1e-6)) - 0.38
+        s21 = np.where(mask_pb, np.minimum(s21, s21_phys), s21)
+
+        dh_pos = max(0.0, clean_params["h"] - 3.20)
+        dD_pos = max(0.0, clean_params["D"] - 12.0)
+        ds21_on = sum(gammas[k] * (axes[k][0]["S21_ON"] - self.baseline_spectra["S21_ON"]) for k in act) / np.sqrt(len(act))
+        ds11_on = sum(gammas[k] * (axes[k][0]["S11_ON"] - self.baseline_spectra["S11_ON"]) for k in act) / np.sqrt(len(act))
+        on_off = -6.75 + 7.13 * (clean_params["s"] - 1.0) + 0.37 * (clean_params["w"] - 1.0) - 2.49 * dh_pos + 0.45 * dD_pos
+        s21_on = np.clip(self.baseline_spectra["S21_ON"] + ds21_on + on_off, -95.0, -0.5)
+        s11_on = np.clip(self.baseline_spectra["S11_ON"] + ds11_on, -5.0, -0.01)
+        return {
+            "S11_OFF": s11,
+            "S21_OFF": s21,
+            "S11_ON": s11_on,
+            "S21_ON": s21_on,
+        }, comb
+
+    def predict_full_spectrum(self, params: Dict[str, float], layer3_mode: str = "ensemble") -> Dict[str, Any]:
         """
-        Predicts full 0.0-5.0 GHz (1,001 points) S11_OFF, S21_OFF, S11_ON, S21_ON
-        combining the CST-calibrated Additive Warped Physics Law with Radial-Basis
-        Anchor Calibration on the 3 multi-parameter CST validation simulations.
+        Predicts full 0.0-5.0 GHz (1,001 points) S11_OFF, S21_OFF, S11_ON, S21_ON.
+        layer3_mode:
+          - "ensemble" (default): L1 (Pole Warping) + L2 (EM Physics) + L3 ML Ensemble
+            (Matérn-5/2 GPR + GradientBoosting + ExtraTrees 5-landmark residual).
+          - "physics": L1 + L2 only (no ML Layer 3 residual calibration).
         """
         t_start = time.time()
         clean_params = {}
@@ -985,30 +1138,12 @@ class ESSGenerativeMLEngine:
             raw_v = params.get(k, p["baseline"])
             clean_params[k] = round(max(p["min"], min(p["max"], float(raw_v))), 4)
 
-        pred_spectra, combined_lm = self._predict_additive_physics_only(clean_params)
-
-        # Blend exact multi-parameter CST anchor residuals via localized Gaussian/IDW kernel in 7D parameter space
-        if self.multi_param_cst_anchors:
-            scales = np.array([p["max"] - p["min"] for p in PARAM_SPEC])
-            x_vec = np.array([clean_params[k] for k in PARAM_KEYS])
-            for anc in self.multi_param_cst_anchors:
-                a_vec = np.array([anc["params"][k] for k in PARAM_KEYS])
-                dist = float(np.linalg.norm((x_vec - a_vec) / scales))
-                if dist < 1e-5:
-                    pred_spectra = {t: anc["spectra"][t].copy() for t in ["S11_OFF", "S21_OFF", "S11_ON", "S21_ON"]}
-                    combined_lm = dict(anc["landmarks"])
-                    break
-                elif dist < 0.38:
-                    # Smooth localized residual correction around verified multi-parameter CST points
-                    w_anc = math.exp(-((dist / 0.14) ** 2))
-                    for t in ["S11_OFF", "S21_OFF", "S11_ON", "S21_ON"]:
-                        res_t = anc["spectra"][t] - anc["raw_phys_spectra"][t]
-                        pred_spectra[t] = pred_spectra[t] + w_anc * res_t
-
-            pred_spectra["S11_OFF"] = np.clip(pred_spectra["S11_OFF"], -42.0, -0.01)
-            pred_spectra["S21_OFF"] = np.clip(pred_spectra["S21_OFF"], -102.0, -0.04)
-            pred_spectra["S11_ON"] = np.clip(pred_spectra["S11_ON"], -5.0, -0.01)
-            pred_spectra["S21_ON"] = np.clip(pred_spectra["S21_ON"], -95.0, -0.5)
+        if layer3_mode == "ensemble" and self._load_layer3_ensemble() is not None:
+            pred_spectra, combined_lm = self._predict_l3_ensemble_spectrum(clean_params)
+            active_model = "L1+L2+L3 (Ensemble: Mat52+GBDT+ET)"
+        else:
+            pred_spectra, combined_lm = self._predict_additive_physics_only(clean_params)
+            active_model = "L1+L2 (Physics Only)"
 
         metrics = self.compute_spectrum_metrics(
             self.freqs,
@@ -1019,6 +1154,7 @@ class ESSGenerativeMLEngine:
             clean_params,
         )
         metrics["inference_ms"] = round((time.time() - t_start) * 1000.0, 3)
+        metrics["active_model"] = active_model
 
         return {
             "params": clean_params,
@@ -1031,6 +1167,7 @@ class ESSGenerativeMLEngine:
             "SE_ON": -pred_spectra["S21_ON"],
             "metrics": metrics,
             "landmarks": combined_lm,
+            "active_model": active_model,
         }
 
     @staticmethod
