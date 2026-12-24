@@ -29,6 +29,8 @@ Runs **100% client-side in your browser** in `< 1 ms` per candidate — no insta
 | **In-Domain Blind (`A–D`, n=4)** | L1 (Pole Warp Only) | 129.0 | 73.8 | 6.38 |
 | **In-Domain Blind (`A–D`, n=4)** | L1+L2 (Physics Only) | 33.5 | **55.0** | 2.99 |
 | **In-Domain Blind (`A–D`, n=4)** | **L1+L2+L3 (Ensemble: Mat+GBDT+ET)** | **31.2** | 57.5 | **2.54** |
+| **All Blind incl. OOD (`A–F`, n=6)** | L1+L2 (Maxwell OOD, $\alpha_d=0.503$) | 51.5 | 100.0 | 3.68 |
+| **All Blind incl. OOD (`A–F`, n=6)** | **L1+L2+L3 (Ensemble → OOD, $\alpha_d=0.535$)** | **44.3** | **86.7** | **3.30** |
 | **LOAO-CV (Anchors 1–11, n=11)** | L1 (Pole Warp Only) | 92.7 | 85.5 | 5.75 |
 | **LOAO-CV (Anchors 1–11, n=11)** | L1+L2 (10-Anchor Refit) | 63.6 | 71.8 | 4.15 |
 | **LOAO-CV (Anchors 1–11, n=11)** | **L1+L2+L3 (`LightGBM` 4.7.0)** | **35.3** | 63.6 | **3.22** |

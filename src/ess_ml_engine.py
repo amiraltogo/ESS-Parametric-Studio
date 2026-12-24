@@ -1599,7 +1599,10 @@ class ESSGenerativeMLEngine:
         """
         base_clean = {k: float(base_params[k]) for k in PARAM_KEYS}
         targ_clean = {k: float(target_params[k]) for k in PARAM_KEYS}
-        raw_b, _ = self._predict_additive_physics_only(base_clean)
+        if self._load_layer3_ensemble() is not None:
+            raw_b, _ = self._predict_l3_ensemble_spectrum(base_clean)
+        else:
+            raw_b, _ = self._predict_additive_physics_only(base_clean)
 
         kappa = targ_clean["D"] / base_clean["D"]
         f_scale_off = 1.0 / (kappa * math.sqrt((1.0 - alpha_diode) + alpha_diode / kappa))
@@ -1653,7 +1656,10 @@ class ESSGenerativeMLEngine:
         if cst9_data is not None:
             ref_spec = {k: np.asarray(cst9_data["spectra"][k], dtype=float) for k in ["S11_OFF", "S21_OFF", "S11_ON", "S21_ON"]}
         else:
-            ref_spec, _ = self._predict_additive_physics_only(p9)
+            if self._load_layer3_ensemble() is not None:
+                ref_spec, _ = self._predict_l3_ensemble_spectrum(p9)
+            else:
+                ref_spec, _ = self._predict_additive_physics_only(p9)
 
         ref_lm = self._extract_landmarks(freqs, ref_spec["S11_OFF"], ref_spec["S21_OFF"])
         ref_poles = self._extract_two_poles_and_saddle(freqs, ref_spec["S11_OFF"])
@@ -1789,7 +1795,7 @@ class ESSGenerativeMLEngine:
                 "folder_prefix": "Flagship17_",
                 "short_name": "Flagship 17",
                 "source_type": "maxwell_scaled",
-                "alpha_diode": 0.574,
+                "alpha_diode": 0.535,
                 "hf_loss_db": 0.04,
                 "badge": "ML v5 + MAXWELL (4 GHz)",
                 "title": "Flagship 17 (YENİ v5, 4 GHz) — CST-Kalibreli 4.00 GHz Maksimum FBW (h=2.4 mm)",
