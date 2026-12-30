@@ -2222,18 +2222,10 @@
           };
         });
 
-      // Compute best value per column across live + selected flagship rows + literature rows
+      // Compute best value per column across live + selected Design Library rows only
       const allNums = [
         { fbw1: m.fbw_1db_pct, fbw3: m.fbw_3db_pct, minIl: m.min_il_db, sePeak: m.se_max_pass_db, minS11: m.min_s11_db, cellLambda: m.unit_cell_lambda0 },
         ...selectedRowsData.map(r => r.num),
-        ...ESS_DATA.sota_benchmarks.map(b => ({
-          fbw1: b.fbw_1db_pct,
-          fbw3: b.fbw_3db_pct,
-          minIl: b.il_min_db,
-          sePeak: b.se_peak_db,
-          minS11: b.s11_min_db,
-          cellLambda: b.cell_lambda0,
-        })),
       ];
 
       const isNum = (v) => v !== null && v !== undefined && Number.isFinite(Number(v));
@@ -2334,7 +2326,7 @@
         </tr>`;
       }).join('');
 
-      tbody.innerHTML = liveRow + ourRowsHtml + litRows;
+      tbody.innerHTML = liveRow + ourRowsHtml;
     }
 
     // General zero-hardcoding OOD Maxwell scaling helper (alpha_d = 0.535, eq:maxwell_ood)
