@@ -1,0 +1,9 @@
+a=6.5000 // Central plus length (mm)
+b=3.6000 // Central plus width (mm)
+s=1.2000 // Diagonal cross slot width (mm)
+r=6.3500 // Side circle cutout radius (mm) [cut depth r - D/2 = 0.200 mm]
+w=1.2200 // Middle layer square ring width (mm)
+D=12.3000 // Unit cell width and length (mm)
+h=3.2000 // FR-4 substrate thickness (mm)
+C_off=2.0e-13 // PIN diode OFF state capacitance (0.2 pF, Transmission)
+C_on=0.0 // PIN diode ON state short-circuit (HPM Shielding)

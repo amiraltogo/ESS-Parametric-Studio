@@ -48,6 +48,7 @@ from shapely.ops import unary_union
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATASET_CSV_CANDIDATES = [
+    PROJECT_ROOT / "data" / "ESS2_OAT_CST_Data.csv",
     PROJECT_ROOT / "Dataset" / "ESS2 Artifical New Data.csv",
     PROJECT_ROOT / "SourceCode" / "ESS CODE" / "ESS2 Artifical New Data.csv",
 ]
@@ -1609,10 +1610,20 @@ class ESSGenerativeMLEngine:
         f_scale_on = 1.0 / kappa
 
         freqs = self.freqs
-        s11_off = np.interp(freqs / f_scale_off, freqs, raw_b["S11_OFF"], left=raw_b["S11_OFF"][0], right=raw_b["S11_OFF"][-1])
-        s21_off = np.interp(freqs / f_scale_off, freqs, raw_b["S21_OFF"], left=raw_b["S21_OFF"][0], right=raw_b["S21_OFF"][-1]) - float(hf_loss_db)
-        s11_on = np.interp(freqs / f_scale_on, freqs, raw_b["S11_ON"], left=raw_b["S11_ON"][0], right=raw_b["S11_ON"][-1])
-        s21_on = np.interp(freqs / f_scale_on, freqs, raw_b["S21_ON"], left=raw_b["S21_ON"][0], right=raw_b["S21_ON"][-1])
+        q_off = freqs / f_scale_off
+        q_on = freqs / f_scale_on
+        s11_off = np.interp(q_off, freqs, raw_b["S11_OFF"], left=raw_b["S11_OFF"][0], right=raw_b["S11_OFF"][-1])
+        s21_off = np.interp(q_off, freqs, raw_b["S21_OFF"], left=raw_b["S21_OFF"][0], right=raw_b["S21_OFF"][-1]) - float(hf_loss_db)
+        s11_on = np.interp(q_on, freqs, raw_b["S11_ON"], left=raw_b["S11_ON"][0], right=raw_b["S11_ON"][-1])
+        s21_on_i = np.interp(q_on, freqs, raw_b["S21_ON"], left=raw_b["S21_ON"][0], right=raw_b["S21_ON"][-1])
+        # General smooth linear continuation for ON-state inductive SE tail beyond 5.0 GHz template edge
+        hi_mask = freqs >= 4.0
+        slope_on_hi = float(np.polyfit(freqs[hi_mask], raw_b["S21_ON"][hi_mask], 1)[0])
+        s21_on = np.clip(
+            np.where(q_on > freqs[-1], raw_b["S21_ON"][-1] + slope_on_hi * (q_on - freqs[-1]), s21_on_i),
+            -95.0,
+            -0.5,
+        )
 
         metrics = self.compute_spectrum_metrics(freqs, s11_off, s21_off, s11_on, s21_on, targ_clean)
         metrics["maxwell_kappa"] = round(kappa, 4)
@@ -1637,139 +1648,86 @@ class ESSGenerativeMLEngine:
     def predict_beyond_dataset_scaled_spectrum(
         self,
         target_params: Dict[str, float],
+        alpha_diode: float = 0.535,
+        d_ref_mm: float = 12.0,
     ) -> Dict[str, Any]:
         """
-        Beyond-Dataset Generative Physics Extrapolation (D > 14.5 mm & h > 4.0 mm)
-        anchored directly on REAL CST Flagship 9 (D=12.0, h=4.0, w=0.90 -> 1-dB=40.16%,
-        3-dB=54.09%, S11_saddle=-10.85 dB, SE=41.9/44.6 dB) combined with:
-          1) Exponential cavity-coupling law from real CST h-sweep (h_eq = h / kappa > 4.0 mm),
-          2) Real CST w-sweep & s-sweep pole/Q-factor laws (w_eq = w / kappa, s_eq = s / kappa),
-          3) Exact diode-capacitance dilution law calibrated from Real CST Flagship 12
-             (alpha_d(D=12.0) = 0.586 -> diluted as kappa = D/12.0 > 1).
+        General zero-hardcoding OOD Maxwell homothetic scaling (no Anchor 9 or Design A
+        hardcode): inverse-homothetically maps any target geometry into the in-domain
+        training box via x_base = clip(x_target / kappa, bounds) with kappa = D / d_ref_mm,
+        evaluates the calibrated L1+L2+L3 (Ensemble) model strictly in-domain at x_base,
+        translates OFF/ON spectra via eq:maxwell_ood, and—when h_eq = h/kappa exceeds the
+        4.00 mm training ceiling—propagates the excess thickness dh_eq using the exact
+        local OAT h-axis boundary pole slopes (df1/dh, df2/dh at h=3.80->4.00 mm) through
+        Layer-1 pole warping, Layer-2 saddle law, passive power conservation, and c_h=2.49 dB/mm.
         """
         targ = {k: float(target_params[k]) for k in PARAM_KEYS}
-        freqs = self.freqs
-
-        # Anchor directly on Real CST Flagship 9 whenever available, else ML v5 Flagship 9
-        p9 = {"a": 5.00, "b": 2.60, "s": 0.80, "r": 6.22, "w": 0.90, "D": 12.00, "h": 4.00}
-        cst9_data = self._find_flagship_cst_simulation("Flagship9_", p9)
-        if cst9_data is not None:
-            ref_spec = {k: np.asarray(cst9_data["spectra"][k], dtype=float) for k in ["S11_OFF", "S21_OFF", "S11_ON", "S21_ON"]}
-        else:
-            if self._load_layer3_ensemble() is not None:
-                ref_spec, _ = self._predict_l3_ensemble_spectrum(p9)
-            else:
-                ref_spec, _ = self._predict_additive_physics_only(p9)
-
-        ref_lm = self._extract_landmarks(freqs, ref_spec["S11_OFF"], ref_spec["S21_OFF"])
-        ref_poles = self._extract_two_poles_and_saddle(freqs, ref_spec["S11_OFF"])
-        f1_9, f2_9, fc_9, rel_9, sad_9 = ref_poles
-
-        kappa = targ["D"] / 12.0
-        h_eq = targ["h"] / kappa
-        w_eq = targ["w"] / kappa
-        s_eq = targ["s"] / kappa
-        dh = max(0.0, h_eq - 4.00)
-
-        # 1) Real CST h-sweep conservative exponential extrapolation
-        df1_h = -0.085 * (1.0 - math.exp(-dh / 1.2))
-        df2_h = -0.340 * (1.0 - math.exp(-dh / 1.2))
-        db_h = -0.25 * dh
-
-        # 2) Real CST w-sweep & s-sweep pole shifts + unclipped external-Q bonus
-        w_xs, w_f1s, w_f2s, _ = self._pole_tables["w"]
-        w_raw_bs = np.array([
-            (self._extract_two_poles_and_saddle(freqs, sp["S11_OFF"])[4]
-             - self._s11_law_from_rel(self._extract_two_poles_and_saddle(freqs, sp["S11_OFF"])[3])) - self._base_bonus
-            for _, sp, _ in self.axis_sweeps["w"]
-        ])
-        s_xs, s_f1s, s_f2s, _ = self._pole_tables["s"]
-        df1_w = float(np.interp(w_eq, w_xs, w_f1s) - np.interp(0.90, w_xs, w_f1s))
-        df2_w = float(np.interp(w_eq, w_xs, w_f2s) - np.interp(0.90, w_xs, w_f2s))
-        db_w = float(np.interp(w_eq, w_xs, w_raw_bs) - np.interp(0.90, w_xs, w_raw_bs))
-        df1_s = float(np.interp(s_eq, s_xs, s_f1s) - np.interp(0.80, s_xs, s_f1s))
-        df2_s = float(np.interp(s_eq, s_xs, s_f2s) - np.interp(0.80, s_xs, s_f2s))
-
-        # 3) Exact diode-capacitance dilution law from Real CST Flagship 12
-        alpha_12 = 0.586
-        r_cd = (alpha_12 / (1.0 - alpha_12)) / kappa
-        alpha_k = r_cd / (1.0 + r_cd)
-        d_alpha = alpha_12 - alpha_k
-        db_diode = -10.5 * d_alpha
-        f_sc = 1.0 / (kappa * math.sqrt((1.0 - alpha_12) + alpha_12 / kappa))
-        rel_boost = 1.0 + 0.30 * d_alpha
-
-        f1_0 = f1_9 + 0.90 * (df1_h + df1_w + df1_s)
-        f2_0 = f2_9 + 0.90 * (df2_h + df2_w + df2_s)
-        fc_0 = 0.5 * (f1_0 + f2_0)
-        df_0 = (f2_0 - f1_0) * rel_boost
-        f1_u = (fc_0 - 0.5 * df_0) * f_sc
-        f2_u = (fc_0 + 0.5 * df_0) * f_sc
-        fc_u = 0.5 * (f1_u + f2_u)
-        rel_u = (f2_u - f1_u) / max(0.5, fc_u)
-
-        # Target saddle from Flagship 9 real CST Q-bonus (-5.02 dB) + conservative deltas
-        q_bonus_9 = sad_9 - (self._s11_law_from_rel(rel_9) + self._base_bonus)
-        sad_u = (self._s11_law_from_rel(rel_u) + self._base_bonus) + q_bonus_9 + 0.70 * (db_h + db_w) + db_diode
-
-        # Map Flagship 9 real CST landmarks proportionally to (fc_u, rel_u)
-        bw_ratio = (rel_u / rel_9) * (fc_u / fc_9)
-        target_lm = {
-            "f_mid": fc_u,
-            "f_l1": max(0.45, fc_u - (ref_lm["f_mid"] - ref_lm["f_l1"]) * bw_ratio),
-            "f_h1": min(4.85, fc_u + (ref_lm["f_h1"] - ref_lm["f_mid"]) * bw_ratio),
-            "f_l3": max(0.35, fc_u - (ref_lm["f_mid"] - ref_lm["f_l3"]) * bw_ratio),
-            "f_h3": min(4.95, fc_u + (ref_lm["f_h3"] - ref_lm["f_mid"]) * bw_ratio),
+        kappa = targ["D"] / float(d_ref_mm)
+        p_base = {
+            sp["key"]: float(np.clip(targ[sp["key"]] / kappa, sp["min"], sp["max"]))
+            for sp in PARAM_SPEC
         }
+        res = self.predict_maxwell_scaled_spectrum(
+            base_params=p_base,
+            target_params=targ,
+            alpha_diode=alpha_diode,
+            hf_loss_db=0.0,
+        )
+        dh_eq = max(0.0, targ["h"] / kappa - 4.0)
+        if dh_eq > 0.0:
+            freqs = self.freqs
+            fso = float(res["metrics"]["maxwell_f_scale_off"])
+            s11_0 = np.asarray(res["S11_OFF"], dtype=float)
+            s21_0 = np.asarray(res["S21_OFF"], dtype=float)
+            se_p = np.asarray(res["SE_ON"], dtype=float)
+            h_xs, h_f1, h_f2, _ = self._pole_tables["h"]
+            df1_dh = float((h_f1[-1] - h_f1[-2]) / (h_xs[-1] - h_xs[-2]))
+            df2_dh = float((h_f2[-1] - h_f2[-2]) / (h_xs[-1] - h_xs[-2]))
 
-        s11_off = self._warp_spectrum(freqs, ref_spec["S11_OFF"], ref_lm, target_lm)
-        s21_off = self._warp_spectrum(freqs, ref_spec["S21_OFF"], ref_lm, target_lm)
+            lm_s = self._extract_landmarks(freqs, s11_0, s21_0)
+            df1 = df1_dh * dh_eq * fso
+            df2 = df2_dh * dh_eq * fso
+            f1_n = max(0.45, lm_s["f_l1"] + df1)
+            f2_n = min(4.85, lm_s["f_h1"] + df2)
+            lm_d = {
+                "f_l3": max(0.35, lm_s["f_l3"] + df1),
+                "f_l1": f1_n,
+                "f_mid": 0.5 * (f1_n + f2_n),
+                "f_h1": f2_n,
+                "f_h3": min(4.96, lm_s["f_h3"] + df2),
+            }
+            s11_p = self._warp_spectrum(freqs, s11_0, lm_s, lm_d)
+            s21_p = self._warp_spectrum(freqs, s21_0, lm_s, lm_d)
 
-        # Adjust mid-band saddle conservatively to sad_u + enforce passive S11->S21 conservation
-        mid_mask = (freqs >= f1_u + 0.15 * (f2_u - f1_u)) & (freqs <= f2_u - 0.15 * (f2_u - f1_u))
-        if np.any(mid_mask):
-            cur_sad = float(np.max(s11_off[mid_mask]))
-            diff_sad = sad_u - cur_sad
-            if abs(diff_sad) > 0.05:
-                sigma = max(0.10, 0.28 * (f2_u - f1_u))
-                bump = diff_sad * np.exp(-0.5 * ((freqs - fc_u) / sigma) ** 2)
-                s11_off = np.clip(s11_off + bump, -42.0, -0.05)
-        in_p = s11_off < -1.5
-        lin_refl = np.clip(10.0 ** (s11_off / 10.0), 0.0, 0.999)
-        il_from_s11 = -10.0 * np.log10(np.clip(1.0 - lin_refl, 1e-3, 0.9999)) + 0.36
-        s21_off = np.where(in_p, np.minimum(s21_off, -il_from_s11), s21_off)
-        s21_off = np.clip(s21_off, -102.0, -0.05)
+            f1_p, f2_p, fc_p, rel_p, _ = self._extract_two_poles_and_saddle(freqs, s11_p)
+            _, _, _, rel_0, _ = self._extract_two_poles_and_saddle(freqs, s11_0)
+            dsad = self._s11_law_from_rel(rel_p) - self._s11_law_from_rel(rel_0)
+            btw = (freqs >= f1_p) & (freqs <= f2_p)
+            if np.any(btw) and dsad < -0.1:
+                ss = max(0.10, 0.28 * (f2_p - f1_p))
+                s11_p = np.clip(s11_p + dsad * np.exp(-0.5 * ((freqs - fc_p) / ss) ** 2), -42.0, -0.01)
 
-        # ON-state shielding scaled by 1/kappa + thicker cavity SE boost (smooth linear tail beyond 5*f_sc_on)
-        f_sc_on = 1.0 / kappa
-        q_on = freqs / f_sc_on
-        s11_on = np.interp(q_on, freqs, ref_spec["S11_ON"], left=ref_spec["S11_ON"][0], right=ref_spec["S11_ON"][-1])
-        se_shift = 2.49 * dh - 7.13 * (s_eq - 0.80) - 0.37 * (0.90 - w_eq) + 2.0 * (kappa - 1.0)
-        s21_on_interp = np.interp(q_on, freqs, ref_spec["S21_ON"], left=ref_spec["S21_ON"][0], right=ref_spec["S21_ON"][-1])
-        hi_mask = freqs >= 4.0
-        slope_on_hi = float(np.polyfit(freqs[hi_mask], ref_spec["S21_ON"][hi_mask], 1)[0])
-        s21_on = np.where(q_on > freqs[-1], ref_spec["S21_ON"][-1] + slope_on_hi * (q_on - freqs[-1]), s21_on_interp) - se_shift
-        s21_on = np.clip(s21_on, -95.0, -0.5)
+            mpb = s11_p < -1.5
+            s21_phys = 10.0 * np.log10(np.maximum(1.0 - 10.0 ** (s11_p / 10.0), 1e-6)) - 0.38
+            s21_p = np.where(mpb, np.minimum(s21_p, s21_phys), s21_p)
+            se_p = np.clip(se_p + 2.49 * dh_eq, 0.5, 95.0)
+            s21_on = -se_p
+            s11_on = np.asarray(res["S11_ON"], dtype=float)
 
-        metrics = self.compute_spectrum_metrics(freqs, s11_off, s21_off, s11_on, s21_on, targ)
-        metrics["maxwell_kappa"] = round(kappa, 4)
-        metrics["maxwell_f_scale_off"] = round(f_sc, 4)
-        metrics["maxwell_f_scale_on"] = round(f_sc_on, 4)
-        metrics["maxwell_alpha_diode"] = round(alpha_k, 3)
+            metrics = self.compute_spectrum_metrics(freqs, s11_p, s21_p, s11_on, s21_on, targ)
+            metrics["maxwell_kappa"] = res["metrics"]["maxwell_kappa"]
+            metrics["maxwell_f_scale_off"] = res["metrics"]["maxwell_f_scale_off"]
+            metrics["maxwell_f_scale_on"] = res["metrics"]["maxwell_f_scale_on"]
+            metrics["maxwell_alpha_diode"] = res["metrics"]["maxwell_alpha_diode"]
+            metrics["ood_dh_eq_mm"] = round(dh_eq, 3)
 
-        return {
-            "params": targ,
-            "base_params": p9,
-            "frequencies_ghz": freqs,
-            "S11_OFF": s11_off,
-            "S21_OFF": s21_off,
-            "IL_OFF": -s21_off,
-            "S11_ON": s11_on,
-            "S21_ON": s21_on,
-            "SE_ON": -s21_on,
-            "metrics": metrics,
-            "is_maxwell_scaled": True,
-        }
+            res["S11_OFF"] = s11_p
+            res["S21_OFF"] = s21_p
+            res["IL_OFF"] = -s21_p
+            res["S21_ON"] = s21_on
+            res["SE_ON"] = se_p
+            res["metrics"] = metrics
+        return res
 
     def get_sota_flagship_designs(self) -> List[Dict[str, Any]]:
         """
