@@ -2251,7 +2251,7 @@
             sub,
             params: dp,
             method: getCleanDesignMethod(d),
-            fc: (dm.fc_1db_ghz > 0 ? dm.fc_1db_ghz : dm.fc_3db_ghz).toFixed(2),
+            fc: (dm.bw_s11_10db_ghz > 0 ? 0.5 * (dm.fl_s11_ghz + dm.fh_s11_ghz) : (dm.fc_1db_ghz > 0 ? dm.fc_1db_ghz : dm.fc_3db_ghz)).toFixed(2),
             bw1: `${dm.bw_1db_ghz.toFixed(3)} GHz (${locPct(dm.fbw_1db_pct.toFixed(1))})`,
             bwS11: `S11: ${dm.bw_s11_10db_ghz.toFixed(3)} GHz (${locPct(dm.fbw_s11_10db_pct.toFixed(1))})`,
             bw3: `${dm.bw_3db_ghz.toFixed(3)} GHz (${locPct(dm.fbw_3db_pct.toFixed(1))})`,
@@ -2304,7 +2304,7 @@
             </div>
           </td>
           <td class="px-3 py-2.5">${t('liveSelectedMethod')}</td>
-          <td class="px-3 py-2.5">${m.fc_1db_ghz > 0 ? m.fc_1db_ghz.toFixed(2) : m.fc_3db_ghz.toFixed(2)}</td>
+          <td class="px-3 py-2.5">${(m.bw_s11_10db_ghz > 0 ? 0.5 * (m.fl_s11_ghz + m.fh_s11_ghz) : (m.fc_1db_ghz > 0 ? m.fc_1db_ghz : m.fc_3db_ghz)).toFixed(2)}</td>
           <td class="px-3 py-2.5 text-emerald-300">
             <div>1-dB: ${m.bw_1db_ghz.toFixed(3)} GHz (${locPct(m.fbw_1db_pct.toFixed(1))})${star(m.fbw_1db_pct >= best.fbw1 - 0.05)}</div>
             <div class="text-[10px] text-sky-300">S11≤-10dB: ${m.bw_s11_10db_ghz.toFixed(3)} GHz (${locPct(((m.fbw_s11_10db_pct ?? m.fbw_s11_pct ?? 0)).toFixed(1))})</div>
@@ -2440,6 +2440,79 @@
           if (s11Off[i] <= -10.0) ms11[i] = 1;
         }
       }
+      // Apply exact local OAT h-axis boundary tangent when mapped h_eq = h/kappa > 4.00 mm (matches ess_ml_engine.py)
+      const targH = (targetParamsOverride && targetParamsOverride.h !== undefined)
+        ? Number(targetParamsOverride.h)
+        : (baseParams.h * kappa);
+      const dhEq = Math.max(0.0, targH / Math.max(1e-6, kappa) - 4.0);
+      let s11Final = s11Off, s21Final = s21Off, seFinal = seOn, s21OnFinal = s21On;
+      if (dhEq > 0.001) {
+        // Extract 5 landmarks on scaled spectrum, shift f_l1/f_h1 via exact OAT h=3.80->4.00 slopes (-0.100, -0.425 GHz/mm)
+        const extractSimpleLm = (arrS11) => {
+          let i1 = -1, i2 = -1, v1 = 0, v2 = 0;
+          const midIdx = Math.floor(n * 0.5);
+          // find two resonance poles
+          const mins = [];
+          for (let i = 3; i < n - 3; i++) {
+            if (freqs[i] >= 0.45 && arrS11[i] < -6.0 && arrS11[i] <= arrS11[i - 1] && arrS11[i] <= arrS11[i + 1]) {
+              mins.push([arrS11[i], freqs[i]]);
+            }
+          }
+          mins.sort((a, b) => a[0] - b[0]);
+          let f1 = 2.2, f2 = 3.0;
+          if (mins.length >= 2) {
+            const pA = mins[0][1];
+            const pB = (mins.find(x => Math.abs(x[1] - pA) > 0.20) || mins[1])[1];
+            f1 = Math.min(pA, pB); f2 = Math.max(pA, pB);
+          }
+          const bs = largestContiguousBandJS(freqs, ms11);
+          const fl3 = Math.max(0.35, Math.min(bs.bw > 0 ? bs.fl : f1 - 0.12, f1 - 0.06));
+          const fh3 = Math.min(4.96, Math.max(bs.bw > 0 ? bs.fh : f2 + 0.12, f2 + 0.06));
+          return { f_l3: fl3, f_l1: f1, f_mid: 0.5 * (f1 + f2), f_h1: f2, f_h3: fh3 };
+        };
+        const lmS = extractSimpleLm(s11Off);
+        const df1 = -0.100 * dhEq * fScaleOff;
+        const df2 = -0.425 * dhEq * fScaleOff;
+        const f1N = Math.max(0.45, lmS.f_l1 + df1);
+        const f2N = Math.min(4.85, lmS.f_h1 + df2);
+        const lmD = {
+          f_l3: Math.max(0.35, lmS.f_l3 + df1),
+          f_l1: f1N,
+          f_mid: 0.5 * (f1N + f2N),
+          f_h1: f2N,
+          f_h3: Math.min(4.96, lmS.f_h3 + df2),
+        };
+        s11Final = Float64Array.from(warpSpectrumJS(freqs, s11Off, lmS, lmD));
+        s21Final = Float64Array.from(warpSpectrumJS(freqs, s21Off, lmS, lmD));
+        // Layer-2 empirical pole-separation saddle law delta (matches ess_ml_engine.py)
+        const s11Law = (rel) => -11.4 + 28.0 * Math.max(0.0, rel - 0.22);
+        const rel0 = (lmS.f_h1 - lmS.f_l1) / Math.max(0.1, lmS.f_mid);
+        const relP = (lmD.f_h1 - lmD.f_l1) / Math.max(0.1, lmD.f_mid);
+        const dSad = s11Law(relP) - s11Law(rel0);
+        if (dSad < -0.1) {
+          const sigS = Math.max(0.10, 0.28 * (lmD.f_h1 - lmD.f_l1));
+          for (let i = 0; i < n; i++) {
+            if (freqs[i] >= lmD.f_l1 && freqs[i] <= lmD.f_h1) {
+              s11Final[i] = clamp(s11Final[i] + dSad * Math.exp(-0.5 * Math.pow((freqs[i] - lmD.f_mid) / sigS, 2)), -42.0, -0.01);
+            }
+          }
+        }
+        // Passive power conservation + c_h = +2.49 dB/mm ON-SE boost
+        seFinal = new Float64Array(n);
+        s21OnFinal = new Float64Array(n);
+        for (let i = 0; i < n; i++) {
+          if (s11Final[i] < -1.5) {
+            const s21Phys = 10.0 * Math.log10(Math.max(1.0 - Math.pow(10.0, s11Final[i] / 10.0), 1e-6)) - 0.38;
+            s21Final[i] = Math.min(s21Final[i], s21Phys);
+          }
+          ilOff[i] = -s21Final[i];
+          seFinal[i] = clamp(seOn[i] + 2.49 * dhEq, 0.5, 95.0);
+          s21OnFinal[i] = -seFinal[i];
+          m1[i] = (freqs[i] >= 0.5 && ilOff[i] <= 1.0) ? 1 : 0;
+          m3[i] = (freqs[i] >= 0.5 && ilOff[i] <= 3.0) ? 1 : 0;
+          ms11[i] = (freqs[i] >= 0.5 && s11Final[i] <= -9.95) ? 1 : 0;
+        }
+      }
       const b1 = largestContiguousBandJS(freqs, m1);
       const b3 = largestContiguousBandJS(freqs, m3);
       const bs11 = largestContiguousBandJS(freqs, ms11);
@@ -2449,14 +2522,14 @@
       for (let i = 0; i < n; i++) {
         if (freqs[i] >= 0.5) {
           if (ilOff[i] < minIl) minIl = ilOff[i];
-          if (s11Off[i] < minS11) { minS11 = s11Off[i]; fRes = freqs[i]; }
+          if (s11Final[i] < minS11) { minS11 = s11Final[i]; fRes = freqs[i]; }
           const inPass = (bs11.bw > 0)
             ? (freqs[i] >= bs11.fl && freqs[i] <= bs11.fh)
             : ((b1.bw > 0) ? (freqs[i] >= b1.fl && freqs[i] <= b1.fh) : (ilOff[i] <= 3.0));
           if (inPass) {
-            seSum += seOn[i]; seCnt++;
-            if (seOn[i] < seMin) seMin = seOn[i];
-            if (seOn[i] > seMax) seMax = seOn[i];
+            seSum += seFinal[i]; seCnt++;
+            if (seFinal[i] < seMin) seMin = seFinal[i];
+            if (seFinal[i] > seMax) seMax = seFinal[i];
           }
         }
       }
@@ -2485,8 +2558,8 @@
       return {
         params: scaledParams,
         base_params: Object.assign({}, baseParams),
-        freqs, S11_OFF: s11Off, S21_OFF: s21Off, IL_OFF: ilOff,
-        S11_ON: s11On, S21_ON: s21On, SE_ON: seOn,
+        freqs, S11_OFF: s11Final, S21_OFF: s21Final, IL_OFF: ilOff,
+        S11_ON: s11On, S21_ON: s21OnFinal, SE_ON: seFinal,
         is_ood_scaled: true,
         kappa,
         metrics: metricsObj,
@@ -2529,7 +2602,7 @@
           return seed / 4294967296;
         };
 
-        for (let i = 0; i < 480; i++) {
+        for (let i = 0; i < 720; i++) {
           const p = Object.assign({}, ESS_DATA.baseline_params);
           ESS_DATA.param_spec.forEach(sp => {
             if (lockMode === 'lock_dh' && (sp.key === 'D' || sp.key === 'h')) {
@@ -2659,7 +2732,7 @@
       for (const item of scored) {
         const isDup = topList.some(t => ESS_DATA.param_spec.every(p => Math.abs(t.params[p.key] - item.params[p.key]) < 0.08));
         if (!isDup) topList.push(item);
-        if (topList.length >= 6) break;
+        if (topList.length >= 8) break;
       }
 
       window.__lastInverseTopList = topList;
