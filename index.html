@@ -2393,34 +2393,50 @@
       const b1 = largestContiguousBandJS(freqs, m1);
       const b3 = largestContiguousBandJS(freqs, m3);
       const bs11 = largestContiguousBandJS(freqs, ms11);
-      let s11Sad = -25.0, minIl = 99, minS11 = 0, seSum = 0, seCnt = 0;
-      const sadLo = bs11.bw > 0 ? (bs11.fl + 0.25 * bs11.bw) : (b3.fl + 0.25 * b3.bw);
-      const sadHi = bs11.bw > 0 ? (bs11.fh - 0.25 * bs11.bw) : (b3.fh - 0.25 * b3.bw);
+      // Preserve true inter-pole saddle from base spectrum (prevents split dual-band illusion!)
+      let s11Sad = raw.metrics.s11_saddle_max_db;
+      let minIl = 99, minS11 = 0, fRes = 2.5, seSum = 0, seCnt = 0, seMin = 99, seMax = 0;
       for (let i = 0; i < n; i++) {
         if (freqs[i] >= 0.5) {
           if (ilOff[i] < minIl) minIl = ilOff[i];
-          if (s11Off[i] < minS11) minS11 = s11Off[i];
-          if (freqs[i] >= sadLo && freqs[i] <= sadHi && s11Off[i] > s11Sad) s11Sad = s11Off[i];
-          if (bs11.bw > 0 && freqs[i] >= bs11.fl && freqs[i] <= bs11.fh) { seSum += seOn[i]; seCnt++; }
+          if (s11Off[i] < minS11) { minS11 = s11Off[i]; fRes = freqs[i]; }
+          const inPass = (bs11.bw > 0)
+            ? (freqs[i] >= bs11.fl && freqs[i] <= bs11.fh)
+            : ((b1.bw > 0) ? (freqs[i] >= b1.fl && freqs[i] <= b1.fh) : (ilOff[i] <= 3.0));
+          if (inPass) {
+            seSum += seOn[i]; seCnt++;
+            if (seOn[i] < seMin) seMin = seOn[i];
+            if (seOn[i] > seMax) seMax = seOn[i];
+          }
         }
       }
       const scaledParams = {};
       ESS_DATA.param_spec.forEach(sp => {
         scaledParams[sp.key] = Number((baseParams[sp.key] * kappa).toFixed(2));
       });
+      const fcRef = (bs11.bw > 0) ? bs11.fc : (b1.bw > 0 ? b1.fc : (b3.fc || 2.75));
+      const lam0Mm = 299.792458 / Math.max(0.5, fcRef);
+      const metricsObj = {
+        fl_1db_ghz: b1.fl, fh_1db_ghz: b1.fh, bw_1db_ghz: b1.bw, fc_1db_ghz: b1.fc,
+        fbw_1db_pct: b1.fc > 0 ? (100.0 * b1.bw / b1.fc) : 0.0,
+        fl_3db_ghz: b3.fl, fh_3db_ghz: b3.fh, bw_3db_ghz: b3.bw, fc_3db_ghz: b3.fc,
+        fbw_3db_pct: b3.fc > 0 ? (100.0 * b3.bw / b3.fc) : 0.0,
+        fl_s11_ghz: bs11.fl, fh_s11_ghz: bs11.fh, bw_s11_10db_ghz: bs11.bw,
+        fbw_s11_pct: bs11.fc > 0 ? (100.0 * bs11.bw / bs11.fc) : 0.0,
+        s11_saddle_max_db: s11Sad, min_il_db: minIl, min_s11_db: minS11, f_res_primary_ghz: fRes,
+        se_mean_pass_db: seCnt > 0 ? (seSum / seCnt) : 30.0,
+        se_min_pass_db: seCnt > 0 ? seMin : 25.0,
+        se_max_pass_db: seCnt > 0 ? seMax : 35.0,
+        unit_cell_lambda0: scaledParams.D / lam0Mm,
+      };
       return {
         params: scaledParams,
+        base_params: Object.assign({}, baseParams),
         freqs, S11_OFF: s11Off, S21_OFF: s21Off, IL_OFF: ilOff,
         S11_ON: s11On, S21_ON: s21On, SE_ON: seOn,
         is_ood_scaled: true,
         kappa,
-        metrics: {
-          fl_1db_ghz: b1.fl, fh_1db_ghz: b1.fh, bw_1db_ghz: b1.bw, fc_1db_ghz: b1.fc,
-          fl_3db_ghz: b3.fl, fh_3db_ghz: b3.fh, bw_3db_ghz: b3.bw, fc_3db_ghz: b3.fc,
-          fl_s11_ghz: bs11.fl, fh_s11_ghz: bs11.fh, bw_s11_10db_ghz: bs11.bw,
-          s11_saddle_max_db: s11Sad, min_il_db: minIl, min_s11_db: minS11,
-          se_mean_pass_db: seCnt > 0 ? seSum / seCnt : 30.0,
-        }
+        metrics: metricsObj,
       };
     }
 
@@ -2529,12 +2545,27 @@
         const seDef = Math.max(0, minSe - winSeMean);
         const s11Def = Math.max(0, winS11Min - maxS11);
         const saddleExc = Math.max(0, m.s11_saddle_max_db - (-10.15));
+        const splitPen = (m.s11_saddle_max_db > -10.0) ? (600.0 + 400.0 * Math.pow(m.s11_saddle_max_db + 10.0, 2)) : 0.0;
         const cutDef = Math.max(0, 0.15 - (c.params.r - 0.5 * c.params.D));
         const diodeDef = Math.max(0, c.params.s - Math.max(0, (c.params.a - c.params.b) / Math.SQRT2 - 0.02));
 
-        const loss = 28 * fcErr * fcErr + 52 * bwShort * bwShort + 24 * ilExc * ilExc + 3.2 * seDef * seDef + 1.5 * s11Def * s11Def + 95 * saddleExc * saddleExc + 60 * cutDef * cutDef + 120 * diodeDef * diodeDef - 0.40 * covPct - 8.5 * bwBonus - 0.18 * winSeMean;
+        const loss = 45 * fcErr * fcErr + 52 * bwShort * bwShort + 24 * ilExc * ilExc + 3.2 * seDef * seDef + 1.5 * s11Def * s11Def + 120 * saddleExc * saddleExc + splitPen + 60 * cutDef * cutDef + 120 * diodeDef * diodeDef - 0.40 * covPct - 8.5 * bwBonus - 0.18 * winSeMean;
+        const presetOverride = pred.is_ood_scaled ? {
+          id: 'INV_OOD_LIVE',
+          isScaledPhysics: true,
+          baseParams: pred.base_params,
+          kappa: pred.kappa,
+          embeddedSpectra: {
+            S11_OFF: Array.from(pred.S11_OFF),
+            S21_OFF: Array.from(pred.S21_OFF),
+            S11_ON: Array.from(pred.S11_ON),
+            S21_ON: Array.from(pred.S21_ON),
+          },
+          embeddedMetrics: pred.metrics,
+        } : null;
         return {
           params: pred.params,
+          presetOverride,
           source: srcLabel,
           loss,
           covPct,
@@ -2562,14 +2593,14 @@
       renderInverseResultsList();
 
       if (topList.length > 0) {
-        setParamsMap(topList[0].params);
+        setParamsMap(topList[0].params, topList[0].presetOverride || null);
       }
     }
 
     function applyInverseCandidate(idx) {
       const list = window.__lastInverseTopList || [];
       if (list[idx]) {
-        setParamsMap(list[idx].params);
+        setParamsMap(list[idx].params, list[idx].presetOverride || null);
       }
     }
 
